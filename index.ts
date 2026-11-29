@@ -1,5 +1,5 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
-import { emptyPluginConfigSchema, ensureConfigHelpers } from "./src/compat/plugin-sdk-shim.js";
+import { emptyPluginConfigSchema } from "./src/compat/plugin-sdk-shim.js";
 
 import { handleWecomWebhookRequest } from "./src/monitor.js";
 import { setWecomRuntime } from "./src/runtime.js";
@@ -22,11 +22,6 @@ const plugin = {
    * 5. 注入 MEDIA 指令提示词（仅 wecom 通道），指导 LLM 使用 MEDIA: 语法发送文件。
    */
   register(api: OpenClawPluginApi) {
-    // 初始化兼容层：确保 deleteAccountFromConfigSection 等函数在
-    // gateway 启动前绑定完成（register 执行与 gateway startAccount 之间
-    // 有充足的异步间隙）。
-    void ensureConfigHelpers();
-
     setWecomRuntime(api.runtime);
     api.registerChannel({ plugin: wecomPlugin });
     const routes = ["/plugins/wecom", "/wecom"];

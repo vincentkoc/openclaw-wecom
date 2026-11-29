@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import plugin from "./index.js";
+import manifest from "./openclaw.plugin.json" with { type: "json" };
 
 describe("wecom plugin register", () => {
+  it("accepts an empty plugin configuration and rejects unknown settings", () => {
+    const schema = plugin.configSchema;
+    expect(schema.safeParse?.({}).success).toBe(true);
+    expect(schema.safeParse?.({ unexpected: true }).success).toBe(false);
+    expect(schema.jsonSchema).toMatchObject({ type: "object", additionalProperties: false });
+  });
+
   it("registers both recommended and legacy webhook route prefixes", () => {
     const registerChannel = vi.fn();
     const registerHttpRoute = vi.fn();
@@ -52,6 +60,7 @@ describe("wecom plugin register", () => {
     plugin.register(api);
 
     expect(registerTool).toHaveBeenCalledTimes(1);
+    expect(manifest.contracts.tools).toEqual(registerTool.mock.calls.map(([, options]) => options.name));
     expect(registerTool).toHaveBeenCalledWith(
       expect.anything(),
       { name: "wecom_mcp" },

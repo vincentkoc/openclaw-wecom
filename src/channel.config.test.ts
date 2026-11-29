@@ -3,6 +3,19 @@ import { describe, expect, it } from "vitest";
 
 import { wecomPlugin } from "./channel.js";
 
+describe("wecomPlugin config.setAccountEnabled", () => {
+  it("updates a named account synchronously and preserves its siblings", () => {
+    const cfg = {
+      channels: { wecom: { accounts: { first: { enabled: true }, other: { enabled: true } } } },
+    };
+    const next = wecomPlugin.config.setAccountEnabled!({ cfg, accountId: "first", enabled: false });
+    expect(next.channels?.wecom).toEqual({
+      accounts: { first: { enabled: false }, other: { enabled: true } },
+    });
+    expect(cfg.channels.wecom.accounts.first.enabled).toBe(true);
+  });
+});
+
 describe("wecomPlugin config.deleteAccount", () => {
   it("removes only the target matrix account", () => {
     const cfg: OpenClawConfig = {

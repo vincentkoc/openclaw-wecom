@@ -6,12 +6,13 @@
  * 策略：
  * 1. 纯类型 → 直接从 `openclaw/plugin-sdk` 主入口重导出（所有版本均可）
  * 2. DEFAULT_ACCOUNT_ID → 硬编码常量 "default"（所有版本一致）
- * 3. deleteAccountFromConfigSection / setAccountEnabledInConfigSection
- *    → 通过在构建/加载时探测子路径，回退到主入口 compat 层
+ * 3. 插件配置 schema 与账号配置函数 → 同步加载公开 core 子路径或旧版主入口
  * 4. readJsonFileWithFallback / writeJsonFileAtomically / withFileLock
  *    → 异步解析（仅 mcp-config.ts 需要，该模块中函数本身就是 async）
  * 5. promptAccountId → 异步解析（仅 onboarding.ts 需要，configure 回调本身是 async）
  */
+
+import { createRequire } from "node:module";
 
 // ─── 类型重导出 ───
 export type { OpenClawConfig } from "openclaw/plugin-sdk";
@@ -26,8 +27,45 @@ export type {
   ChannelOutboundContext,
 } from "openclaw/plugin-sdk";
 
-// ─── 值：emptyPluginConfigSchema（主入口始终导出） ───
-export { emptyPluginConfigSchema } from "openclaw/plugin-sdk";
+type ConfigSdk = Pick<
+  typeof import("openclaw/plugin-sdk"),
+  "emptyPluginConfigSchema" | "deleteAccountFromConfigSection" | "setAccountEnabledInConfigSection"
+>;
+
+const requireSdk = createRequire(import.meta.url);
+
+function loadConfigSdk(): ConfigSdk {
+  for (const specifier of [
+    "openclaw/plugin-sdk/core",
+    "openclaw/plugin-sdk/channel-plugin-common",
+    "openclaw/plugin-sdk",
+  ]) {
+    let entry: string;
+    try {
+      entry = requireSdk.resolve(specifier);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ERR_PACKAGE_PATH_NOT_EXPORTED") continue;
+      throw error;
+    }
+
+    // 早期 core 已经导出 schema，但账号操作仍在旧版主入口。
+    const sdk: Partial<ConfigSdk> = requireSdk(entry);
+    if (
+      typeof sdk.emptyPluginConfigSchema === "function" &&
+      typeof sdk.deleteAccountFromConfigSection === "function" &&
+      typeof sdk.setAccountEnabledInConfigSection === "function"
+    ) {
+      return sdk as ConfigSdk;
+    }
+  }
+  throw new Error("[wecom-compat] OpenClaw SDK does not export the required plugin config helpers.");
+}
+
+export const {
+  emptyPluginConfigSchema,
+  deleteAccountFromConfigSection,
+  setAccountEnabledInConfigSection,
+} = loadConfigSdk();
 
 // ─── DEFAULT_ACCOUNT_ID ───
 export const DEFAULT_ACCOUNT_ID = "default";
@@ -39,61 +77,6 @@ async function tryImport<T>(specifier: string): Promise<T | undefined> {
   } catch {
     return undefined;
   }
-}
-
-// ────────────────────────────────────────────────────
-// deleteAccountFromConfigSection / setAccountEnabledInConfigSection
-// 这些函数在 channel.ts 的 config 回调中同步使用。
-// 使用 "eager init + cache" 模式：模块加载时立即解析并缓存。
-// ────────────────────────────────────────────────────
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyFn = (...args: any[]) => any;
-
-let _deleteAccountFromConfigSection: AnyFn | undefined;
-let _setAccountEnabledInConfigSection: AnyFn | undefined;
-
-// 立即触发的异步自解析
-const _configHelpersReady = (async () => {
-  for (const subpath of [
-    "openclaw/plugin-sdk/core",
-    "openclaw/plugin-sdk/channel-plugin-common",
-  ]) {
-    const mod = await tryImport<Record<string, AnyFn>>(subpath);
-    if (mod?.deleteAccountFromConfigSection && mod?.setAccountEnabledInConfigSection) {
-      _deleteAccountFromConfigSection = mod.deleteAccountFromConfigSection;
-      _setAccountEnabledInConfigSection = mod.setAccountEnabledInConfigSection;
-      return;
-    }
-  }
-  // 如果子路径都没有，抛出明确错误
-  throw new Error(
-    "[wecom-compat] Cannot resolve config section helpers. " +
-    "Ensure openclaw >=2026.2.24 is installed.",
-  );
-})();
-
-/**
- * 等待 config section helpers 解析完成。
- * 在使用 deleteAccountFromConfigSection / setAccountEnabledInConfigSection 之前调用。
- */
-export async function ensureConfigHelpers(): Promise<void> {
-  await _configHelpersReady;
-}
-
-/** 同步获取 deleteAccountFromConfigSection（须确保 ensureConfigHelpers 已完成） */
-export function deleteAccountFromConfigSection(...args: unknown[]): unknown {
-  if (!_deleteAccountFromConfigSection) {
-    throw new Error("[wecom-compat] Config helpers not initialized. Call ensureConfigHelpers() first.");
-  }
-  return _deleteAccountFromConfigSection(...args);
-}
-
-/** 同步获取 setAccountEnabledInConfigSection（须确保 ensureConfigHelpers 已完成） */
-export function setAccountEnabledInConfigSection(...args: unknown[]): unknown {
-  if (!_setAccountEnabledInConfigSection) {
-    throw new Error("[wecom-compat] Config helpers not initialized. Call ensureConfigHelpers() first.");
-  }
-  return _setAccountEnabledInConfigSection(...args);
 }
 
 // ────────────────────────────────────────────────────
@@ -114,9 +97,10 @@ export async function resolvePromptAccountId(): Promise<PromptAccountIdFn> {
   if (_promptAccountId) return _promptAccountId;
 
   for (const subpath of [
+    "openclaw/plugin-sdk/setup",
     "openclaw/plugin-sdk/matrix",
     "openclaw/plugin-sdk/channel-setup",
-    "openclaw/plugin-sdk/setup",
+    "openclaw/plugin-sdk",
   ]) {
     const mod = await tryImport<{ promptAccountId?: PromptAccountIdFn }>(subpath);
     if (mod?.promptAccountId) {
