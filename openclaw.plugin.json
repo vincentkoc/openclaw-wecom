@@ -1,6 +1,15 @@
 {
   "id": "wecom",
   "channels": ["wecom"],
+  "channelConfigs": {
+    "wecom": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {}
+      }
+    }
+  },
   "skills": ["./skills"],
   "contracts": {
     "tools": ["wecom_mcp"]

@@ -27,6 +27,8 @@ describe("wecom plugin register", () => {
     plugin.register(api);
 
     expect(registerChannel).toHaveBeenCalledTimes(1);
+    const [{ plugin: channel }] = registerChannel.mock.calls[0];
+    expect(manifest.channelConfigs.wecom.schema).toEqual(channel.configSchema.schema);
     expect(registerHttpRoute).toHaveBeenCalledTimes(2);
     expect(registerHttpRoute).toHaveBeenCalledWith(
       expect.objectContaining({
